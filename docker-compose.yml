@@ -1,0 +1,68 @@
+# Frappe Helpdesk evaluation stack, published on a single network interface.
+#
+# Adapted from the official frappe/helpdesk docker/ setup (AGPL-3.0), with:
+#   - ports published on ${BIND_IP} only (VPN IP, LAN IP, or 127.0.0.1)
+#   - the bench persisted in a named volume (upstream rebuilds from scratch —
+#     and overwrites the site DB — every time the container is recreated)
+#   - passwords taken from .env instead of being hardcoded
+#   - a working MariaDB healthcheck (mariadb:10.8 ships healthcheck.sh but
+#     not the passwordless healthcheck user it needs)
+#
+# First boot builds the bench from source: minutes to ~40 min depending on
+# hardware. Watch progress with: docker compose logs -f frappe
+services:
+  mariadb:
+    image: mariadb:10.8
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?run setup.sh or set in .env}
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frappe:
+    image: frappe/bench:latest
+    restart: unless-stopped
+    command: bash /workspace/init.sh
+    environment:
+      SHELL: /bin/bash
+      SITE_NAME: ${SITE_NAME:-helpdesk.localhost}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run setup.sh or set in .env}
+    working_dir: /home/frappe
+    volumes:
+      - ./init.sh:/workspace/init.sh:ro
+      - bench-data:/home/frappe
+    ports:
+      - "${BIND_IP:?run setup.sh or set in .env}:${HD_PORT:-8082}:8000"
+      # socketio (realtime updates) — the browser connects to :9000 directly
+      # in this dev-bench setup, so it must be published alongside the UI.
+      - "${BIND_IP}:9000:9000"
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  mariadb-data:
+  bench-data:

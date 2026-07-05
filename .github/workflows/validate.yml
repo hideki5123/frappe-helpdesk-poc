@@ -1,0 +1,26 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: bash -n setup.sh && bash -n init.sh
+
+      - name: Bootstrap (no Tailscale in CI — pass the bind address explicitly)
+        run: BIND_IP=127.0.0.1 HD_HOST=localhost ./setup.sh
+
+      - name: Validate compose config
+        run: docker compose config --quiet
+
+      - name: Assert both ports are published on the given interface only
+        run: |
+          test "$(docker compose config | grep -c 'host_ip: 127.0.0.1')" = "2"
+          test "$(docker compose config | grep -c 'host_ip:')" = "2"
